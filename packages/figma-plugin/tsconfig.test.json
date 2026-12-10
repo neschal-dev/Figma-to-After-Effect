@@ -1,0 +1,5 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": { "lib": ["ES2022"], "types": ["node"] },
+  "include": ["src/utf8.ts", "src/png.ts", "src/extract.ts", "src/client.ts", "test", "../ir/src", "../transfer-protocol/src", "../companion/test", "../companion/src"]
+}

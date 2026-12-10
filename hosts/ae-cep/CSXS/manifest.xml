@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  CEP manifest for the development panel.
+
+  UNVERIFIED on After Effects 2027 until Task 1 step 0 is run (see docs/verification/task1-checklist.md):
+    - RequiredRuntime is a MINIMUM: 11.0 is requested so the panel loads on CEP 11 and newer.
+    - Host range [22.0,99.9] must include 27.x. If the panel does not appear under
+      Window > Extensions (Legacy), try Version="[22,99.9]" and check the CEP log (CEP<n>-AEFT.log).
+-->
+<ExtensionManifest Version="7.0" ExtensionBundleId="com.figmatoae.dev" ExtensionBundleVersion="0.1.0" ExtensionBundleName="Figma to AE (dev)"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <ExtensionList>
+    <Extension Id="com.figmatoae.dev.panel" Version="0.1.0"/>
+  </ExtensionList>
+  <ExecutionEnvironment>
+    <HostList>
+      <Host Name="AEFT" Version="[22.0,99.9]"/>
+    </HostList>
+    <LocaleList>
+      <Locale Code="All"/>
+    </LocaleList>
+    <RequiredRuntimeList>
+      <RequiredRuntime Name="CSXS" Version="11.0"/>
+    </RequiredRuntimeList>
+  </ExecutionEnvironment>
+  <DispatchInfoList>
+    <Extension Id="com.figmatoae.dev.panel">
+      <DispatchInfo>
+        <Resources>
+          <MainPath>./panel.html</MainPath>
+          <ScriptPath>./host/index.jsx</ScriptPath>
+          <CEFCommandLine/>
+        </Resources>
+        <Lifecycle>
+          <AutoVisible>true</AutoVisible>
+        </Lifecycle>
+        <UI>
+          <Type>Panel</Type>
+          <Menu>Figma to AE (dev)</Menu>
+          <Geometry>
+            <Size><Width>340</Width><Height>460</Height></Size>
+            <MinSize><Width>260</Width><Height>300</Height></MinSize>
+          </Geometry>
+        </UI>
+      </DispatchInfo>
+    </Extension>
+  </DispatchInfoList>
+</ExtensionManifest>

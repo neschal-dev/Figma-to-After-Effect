@@ -1,0 +1,29 @@
+{
+  "name": "figma-to-ae",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Figma to After Effects transfer tool (personal, Windows + AE 2027, CEP v1)",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "build:debug": "node tools/build.mjs --debug",
+    "typecheck": "node tools/typecheck.mjs",
+    "test": "node --test \"packages/*/test/*.test.ts\" \"hosts/*/test/*.test.ts\" \"tools/test/*.test.ts\"",
+    "check": "npm run typecheck && npm test && npm run build",
+    "companion": "node dist/companion/main.mjs"
+  },
+  "dependencies": {
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "@figma/plugin-typings": "^1.143.0",
+    "@types/node": "^26.6.11",
+    "@types/ws": "^8.18.2",
+    "acorn": "^8.19.0",
+    "esbuild": "^0.28.2",
+    "typescript": "~5.9"
+  }
+}

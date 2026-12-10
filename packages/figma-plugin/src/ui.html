@@ -1,0 +1,48 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  body { font: 12px/1.45 Inter, system-ui, sans-serif; margin: 0; padding: 14px; color: var(--figma-color-text, #222); background: var(--figma-color-bg, #fff); }
+  h1 { font-size: 13px; margin: 0 0 10px; }
+  .msg { padding: 8px 10px; border-radius: 6px; margin: 10px 0; background: var(--figma-color-bg-secondary, #f2f2f2); word-wrap: break-word; }
+  .msg.ok { background: var(--figma-color-bg-success-tertiary, #e3f7e8); }
+  .msg.warn { background: var(--figma-color-bg-warning-tertiary, #fff3d6); }
+  .msg.error { background: var(--figma-color-bg-danger-tertiary, #fde4e4); }
+  input { width: 100%; box-sizing: border-box; padding: 7px; font: inherit; border: 1px solid var(--figma-color-border, #ccc); border-radius: 5px; background: var(--figma-color-bg, #fff); color: inherit; }
+  button { padding: 8px 12px; font: inherit; border: 0; border-radius: 6px; cursor: pointer; background: var(--figma-color-bg-brand, #0d99ff); color: var(--figma-color-text-onbrand, #fff); width: 100%; margin-top: 8px; }
+  button.secondary { background: transparent; color: var(--figma-color-text-secondary, #666); width: auto; padding: 4px 0; margin-top: 12px; text-decoration: underline; }
+  button:disabled { opacity: .5; cursor: default; }
+  .sel { color: var(--figma-color-text-secondary, #666); }
+</style>
+</head>
+<body>
+  <h1>Figma → After Effects</h1>
+  <div id="pair" hidden>
+    <input id="code" placeholder="Pairing code (XXXX-XXXX)" autocomplete="off" spellcheck="false">
+    <button id="pairBtn">Pair with companion</button>
+  </div>
+  <div id="main" hidden>
+    <div class="sel" id="sel"></div>
+    <button id="send">Send selection to After Effects</button>
+    <button class="secondary" id="unpair">Unpair</button>
+  </div>
+  <div class="msg" id="msg">Loading…</div>
+<script>
+  var $ = function (id) { return document.getElementById(id); };
+  function post(m) { parent.postMessage({ pluginMessage: m }, "*"); }
+  $("pairBtn").onclick = function () { post({ type: "pair", code: $("code").value }); };
+  $("code").onkeydown = function (e) { if (e.key === "Enter") post({ type: "pair", code: $("code").value }); };
+  $("send").onclick = function () { post({ type: "send" }); };
+  $("unpair").onclick = function () { post({ type: "unpair" }); };
+  onmessage = function (e) {
+    var m = e.data && e.data.pluginMessage;
+    if (!m || m.type !== "state") return;
+    $("pair").hidden = m.paired; $("main").hidden = !m.paired;
+    $("send").disabled = m.busy; $("sel").textContent = m.selection;
+    var box = $("msg"); box.className = "msg " + m.level; box.textContent = m.message;
+  };
+  post({ type: "ready" });
+</script>
+</body>
+</html>
