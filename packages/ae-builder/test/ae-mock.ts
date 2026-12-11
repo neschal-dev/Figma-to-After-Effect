@@ -7,6 +7,7 @@
 // That is verified on a real AE 2027 install by the Task 1 checklist.
 import vm from "node:vm";
 import fs from "node:fs";
+import os from "node:os";
 import { dirname } from "node:path";
 
 export interface Sandbox {
@@ -36,7 +37,7 @@ const HOST_FS = {
     const b = fs.readFileSync(p);
     return [b.readUInt32BE(16), b.readUInt32BE(20)];
   },
-  tmp: () => (process.env["TMPDIR"] ?? "/tmp").replace(/\\/g, "/"),
+  tmp: () => os.tmpdir().replace(/\\/g, "/"),
 };
 
 const MOCK_SETUP = `

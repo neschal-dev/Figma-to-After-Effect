@@ -1,8 +1,8 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { join, dirname } from "node:path";
-import { bundleAeBuilder } from "../../../tools/lib/bundle-ae-builder.mjs";
+import { join } from "node:path";
+import { buildTestBundle } from "../../../tools/lib/test-bundle.mjs";
 import { createSandbox } from "../../ae-builder/test/ae-mock.ts";
 import { makePng } from "../../ae-builder/test/fixtures.ts";
 import { loadConfig } from "../../companion/src/config.ts";
@@ -15,11 +15,12 @@ import { utf8Encode } from "../src/utf8.ts";
 
 let h: Harness;
 let bundle = "";
+let disposeBundle = (): void => {};
 
 before(async () => {
-  const out = join(dirname(new URL(import.meta.url).pathname), "..", "..", "..", ".build", "test-bundle", "index.jsx");
-  await bundleAeBuilder(out);
-  bundle = readFileSync(out, "utf8");
+  const built = await buildTestBundle();
+  bundle = built.source;
+  disposeBundle = built.dispose;
   const base = loadConfig({ FTA_PORT: "47822" });
   h = await startHarness({
     pairing: { ttlMs: 600000, maxUses: 100, maxFailures: 5, failureWindowMs: 60000, lockMs: 60000 },
@@ -27,6 +28,7 @@ before(async () => {
   });
 });
 after(async () => {
+  disposeBundle();
   await h.stop();
 });
 

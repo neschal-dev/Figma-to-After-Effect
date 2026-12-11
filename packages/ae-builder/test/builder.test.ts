@@ -5,7 +5,7 @@ import { join, dirname } from "node:path";
 import vmModule from "node:vm";
 
 const require_vm = (): typeof vmModule => vmModule;
-import { bundleAeBuilder } from "../../../tools/lib/bundle-ae-builder.mjs";
+import { buildTestBundle } from "../../../tools/lib/test-bundle.mjs";
 import { startHarness, type Harness } from "../../companion/test/helpers.ts";
 import { loadConfig } from "../../companion/src/config.ts";
 import { createSandbox } from "./ae-mock.ts";
@@ -13,11 +13,12 @@ import { commitTransfer, makePng, readJson, sampleIr } from "./fixtures.ts";
 
 let h: Harness;
 let bundle = "";
+let disposeBundle = (): void => {};
 
 before(async () => {
-  const out = join(dirname(new URL(import.meta.url).pathname), "..", "..", "..", ".build", "test-bundle", "index.jsx");
-  await bundleAeBuilder(out);
-  bundle = readFileSync(out, "utf8");
+  const built = await buildTestBundle();
+  bundle = built.source;
+  disposeBundle = built.dispose;
   const base = loadConfig({ FTA_PORT: "47822" });
   h = await startHarness({
     pairing: { ttlMs: 600000, maxUses: 100, maxFailures: 5, failureWindowMs: 60000, lockMs: 60000 },
@@ -25,6 +26,7 @@ before(async () => {
   });
 });
 after(async () => {
+  disposeBundle();
   await h.stop();
 });
 
@@ -135,7 +137,7 @@ test("rejects unsupported protocol major and mismatched folder name", async () =
   assert.equal(run(a.dir).result.code, "E_PROTOCOL_VERSION");
 
   const b = await commitTransfer(h, sampleIr());
-  const moved = join(dirname(b.dir), "0123456789abcdef0123456789abcdef");
+  const moved = join(dirname(b.dir), "0123456789abcdef0123456789abcdef").replace(/\\/g, "/"); // forward slashes, as the panel passes them
   renameSync(b.dir, moved);
   assert.equal(run(moved).result.code, "E_TRANSFER_INVALID");
 });

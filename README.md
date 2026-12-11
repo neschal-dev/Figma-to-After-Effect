@@ -13,7 +13,7 @@ Select **one rectangle inside a frame** in Figma, click *Send*. After Effects ge
 ```powershell
 node --version            # needs 22.18 or newer
 npm install
-npm run check             # typecheck + 100 tests + build
+npm run check             # typecheck + 118 tests + build
 npm run build:debug       # same build, plus a CEP .debug file
 powershell -ExecutionPolicy Bypass -File tools\dev-setup\setup-cep-dev.ps1
 npm run companion         # prints a pairing code; leave it running
@@ -40,11 +40,11 @@ docs/                 protocol, security, benchmarks, ADRs, future notes, checkl
 
 | Claim | Evidence | Where tested |
 |---|---|---|
-| Protocol validation, lifecycle, atomic publish, integrity checks | 100 automated tests including crash-style cases (client disconnect mid-upload, stalled upload, tampered manifest) | Linux sandbox |
+| Protocol validation, lifecycle, atomic publish, integrity checks | 118 automated tests (suite total) including crash-style cases (client disconnect mid-upload, stalled upload, tampered manifest) | Linux sandbox |
 | Security controls: loopback, Host and Origin checks, tokens, pairing lock, limits, no leaks | Tests plus a smoke test of the **built** companion process with `curl` | Linux sandbox |
 | Plugin client, companion and builder agree on the contract | End-to-end test using the real companion and the real ES3 bundle | Linux sandbox |
 | Bundle is valid ES3 and avoids ES5 built-ins | acorn ES3 parse, AST gate, and a run inside a VM with those built-ins deleted (with a canary test) | Linux sandbox |
-| Two real bugs were found by tests and fixed | status-update race on one WebSocket; `__proto__` key swallowed by the ES3 JSON parser | Linux sandbox |
+| Real bugs found by tests or by your Windows run, and fixed | status-update race on one WebSocket; `__proto__` key swallowed by the ES3 JSON parser; **Windows run:** doubled-drive path in two test files, and the server resetting connections it rejected while the client was still sending (HTTP 413 and WebSocket 1009) | Linux sandbox, then your Windows run |
 | **Windows behaviour** (rename retries, paths, firewall) | **not tested** | your machine, checklist step 1 and 4 |
 | **After Effects 2027 DOM** (match names, value shapes, coordinates) | **assumed; tested only against our own mock** | your machine, checklist step 7 |
 | **CEP panel loads; WebSocket from `file://`** | **not tested** | checklist steps 3 and 5 |

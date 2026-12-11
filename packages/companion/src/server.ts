@@ -19,6 +19,7 @@ import {
 import type { CompanionConfig } from "./config.ts";
 import { ClientStore, PairingManager, isAllowedHost, isAllowedOrigin, type ClientRole } from "./security.ts";
 import { TransferStore, type Logger } from "./store.ts";
+import { terminateAfterGrace } from "./ws-util.ts";
 
 const RE_HEALTH = /^\/v1\/health$/;
 const RE_PAIR = /^\/v1\/pair$/;
@@ -52,50 +53,120 @@ export function createCompanion(cfg: CompanionConfig, log: Logger): Companion {
     res.setHeader("X-Content-Type-Options", "nosniff");
   }
 
-  function sendJson(req: IncomingMessage, res: ServerResponse, status: number, body: unknown): void {
-    securityHeaders(res);
-    const text = JSON.stringify(body);
-    // If we have not consumed the request body, the connection cannot be reused safely.
-    const unread = !req.readableEnded && (req.method === "PUT" || req.method === "POST");
-    if (unread) res.setHeader("Connection", "close");
-    res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Content-Length": Buffer.byteLength(text) });
-    res.end(text, () => {
-      if (unread) req.destroy();
+  /**
+   * Read and throw away the rest of a request body, bounded by bytes and time. Resolves true if the whole body
+   * was consumed. The caller only responds after this resolves, so the connection is never closed under a client
+   * that is still sending (a close with unread inbound data is a TCP reset, and after a reset Windows clients
+   * discard the response they were about to read).
+   */
+  function discardBody(req: IncomingMessage): Promise<boolean> {
+    return new Promise((resolve) => {
+      if (req.readableEnded) return resolve(true);
+      if (req.destroyed) return resolve(false);
+      let bytes = 0;
+      const finish = (complete: boolean): void => {
+        clearTimeout(timer);
+        req.off("data", onData);
+        req.off("end", onEnd);
+        req.off("close", onClose);
+        resolve(complete);
+      };
+      const onData = (chunk: Buffer): void => {
+        bytes += chunk.length;
+        if (bytes > cfg.earlyRejectDrain.maxBytes) finish(false);
+      };
+      const onEnd = (): void => finish(true);
+      const onClose = (): void => finish(false);
+      const timer = setTimeout(() => finish(false), cfg.earlyRejectDrain.maxMs);
+      req.on("data", onData);
+      req.once("end", onEnd);
+      req.once("close", onClose);
+      req.resume();
     });
   }
 
-  function sendError(req: IncomingMessage, res: ServerResponse, err: unknown): void {
+  function hasUnreadBody(req: IncomingMessage): boolean {
+    if (req.readableEnded) return false;
+    return req.headers["transfer-encoding"] !== undefined || Number(req.headers["content-length"] ?? 0) > 0;
+  }
+
+  async function sendJson(req: IncomingMessage, res: ServerResponse, status: number, body: unknown): Promise<void> {
+    securityHeaders(res);
+    const text = JSON.stringify(body);
+    const drained = hasUnreadBody(req) ? await discardBody(req) : true;
+    if (res.headersSent || res.writableEnded || res.destroyed) return;
+    // If the client is still sending past our drain limits, answer now and close; the connection cannot be reused.
+    if (!drained) res.setHeader("Connection", "close");
+    res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Content-Length": Buffer.byteLength(text) });
+    res.end(text, () => {
+      if (!drained) req.destroy();
+    });
+  }
+
+  async function sendError(req: IncomingMessage, res: ServerResponse, err: unknown): Promise<void> {
     if (res.headersSent) {
       res.destroy();
       return;
     }
     if (err instanceof ProtocolError) {
       const body: ErrorBody = { error: { code: err.code, message: err.message } };
-      sendJson(req, res, err.httpStatus, body);
+      await sendJson(req, res, err.httpStatus, body);
       return;
     }
     log("http.error", { name: (err as Error)?.name ?? "unknown" });
     const body: ErrorBody = { error: { code: "E_INTERNAL", message: "Internal error" } };
-    sendJson(req, res, 500, body);
+    await sendJson(req, res, 500, body);
   }
 
-  async function readJson(req: IncomingMessage, max: number): Promise<unknown> {
+  /**
+   * Read a bounded JSON body. Listener-based on purpose: stopping early must NOT destroy the request stream
+   * (which would destroy the socket before the error response can be sent); the unread remainder is discarded
+   * by sendJson via discardBody.
+   */
+  function readJson(req: IncomingMessage, max: number): Promise<unknown> {
     const ct = req.headers["content-type"] ?? "";
-    if (!ct.toLowerCase().startsWith("application/json")) throw new ProtocolError("E_BAD_REQUEST", "Content-Type must be application/json", 415);
+    if (!ct.toLowerCase().startsWith("application/json")) return Promise.reject(new ProtocolError("E_BAD_REQUEST", "Content-Type must be application/json", 415));
     const declared = req.headers["content-length"];
-    if (declared !== undefined && Number(declared) > max) throw new ProtocolError("E_TOO_LARGE", "Body too large", 413);
-    const chunks: Buffer[] = [];
-    let size = 0;
-    for await (const chunk of req) {
-      size += (chunk as Buffer).length;
-      if (size > max) throw new ProtocolError("E_TOO_LARGE", "Body too large", 413);
-      chunks.push(chunk as Buffer);
-    }
-    try {
-      return JSON.parse(Buffer.concat(chunks).toString("utf8"));
-    } catch {
-      throw new ProtocolError("E_BAD_REQUEST", "Body is not valid JSON", 400);
-    }
+    if (declared !== undefined && Number(declared) > max) return Promise.reject(new ProtocolError("E_TOO_LARGE", "Body too large", 413));
+    return new Promise((resolve, reject) => {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      const cleanup = (): void => {
+        req.off("data", onData);
+        req.off("end", onEnd);
+        req.off("error", onError);
+        req.off("close", onClose);
+      };
+      const onData = (chunk: Buffer): void => {
+        size += chunk.length;
+        if (size > max) {
+          cleanup();
+          req.pause(); // stop collecting; sendJson will discard the remainder under its limits
+          reject(new ProtocolError("E_TOO_LARGE", "Body too large", 413));
+          return;
+        }
+        chunks.push(chunk);
+      };
+      const onEnd = (): void => {
+        cleanup();
+        try {
+          resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+        } catch {
+          reject(new ProtocolError("E_BAD_REQUEST", "Body is not valid JSON", 400));
+        }
+      };
+      const onError = (): void => {
+        cleanup();
+        reject(new ProtocolError("E_BAD_REQUEST", "Request body could not be read", 400));
+      };
+      const onClose = (): void => {
+        if (!req.readableEnded) onError();
+      };
+      req.on("data", onData);
+      req.once("end", onEnd);
+      req.once("error", onError);
+      req.once("close", onClose);
+    });
   }
 
   function bearer(req: IncomingMessage): string | undefined {
@@ -146,7 +217,7 @@ export function createCompanion(cfg: CompanionConfig, log: Logger): Companion {
     // ----- public routes -----
     if (RE_HEALTH.test(url)) {
       if (method !== "GET") throw new ProtocolError("E_METHOD_NOT_ALLOWED", "Use GET", 405);
-      sendJson(req, res, 200, { protocol: PROTOCOL_ID, major: PROTOCOL_MAJOR, minor: PROTOCOL_MINOR, companionVersion: cfg.companionVersion });
+      await sendJson(req, res, 200, { protocol: PROTOCOL_ID, major: PROTOCOL_MAJOR, minor: PROTOCOL_MINOR, companionVersion: cfg.companionVersion });
       return;
     }
 
@@ -164,7 +235,7 @@ export function createCompanion(cfg: CompanionConfig, log: Logger): Companion {
       if (outcome === "invalid") throw new ProtocolError("E_PAIRING_FAILED", "Pairing code invalid or expired", 401);
       const { clientId, token } = await clients.add(role, name.replace(/[^\w .-]/g, "_"));
       log("pair.ok", { clientId, role });
-      sendJson(req, res, 201, { clientId, token, role });
+      await sendJson(req, res, 201, { clientId, token, role });
       return;
     }
 
@@ -179,7 +250,7 @@ export function createCompanion(cfg: CompanionConfig, log: Logger): Companion {
         throw new ProtocolError(parsed.code, parsed.message, status);
       }
       await store.begin(parsed.value);
-      sendJson(req, res, 201, { transferId: parsed.value.transferId, state: "receiving" satisfies TransferState });
+      await sendJson(req, res, 201, { transferId: parsed.value.transferId, state: "receiving" satisfies TransferState });
       return;
     }
 
@@ -194,7 +265,7 @@ export function createCompanion(cfg: CompanionConfig, log: Logger): Companion {
         throw new ProtocolError("E_BAD_REQUEST", "Invalid X-Content-SHA256", 400);
       }
       const result = await store.putFile(m[1]!, m[2]!, req, contentLength, shaHeader as string | undefined);
-      sendJson(req, res, 200, { fileId: m[2], size: result.size, sha256: result.sha256 });
+      await sendJson(req, res, 200, { fileId: m[2], size: result.size, sha256: result.sha256 });
       return;
     }
 
@@ -205,7 +276,7 @@ export function createCompanion(cfg: CompanionConfig, log: Logger): Companion {
       req.resume();
       const id = m[1]!;
       const result = await store.commit(id);
-      sendJson(req, res, 200, { transferId: id, state: "committed" satisfies TransferState, fileCount: result.fileCount, totalBytes: result.totalBytes });
+      await sendJson(req, res, 200, { transferId: id, state: "committed" satisfies TransferState, fileCount: result.fileCount, totalBytes: result.totalBytes });
       broadcast({ type: "transfer.committed", transferId: id, path: result.path });
       return;
     }
@@ -215,12 +286,12 @@ export function createCompanion(cfg: CompanionConfig, log: Logger): Companion {
       requireRole(req, "plugin");
       const id = m[1]!;
       if (method === "GET") {
-        sendJson(req, res, 200, await store.getStatus(id));
+        await sendJson(req, res, 200, await store.getStatus(id));
         return;
       }
       if (method === "DELETE") {
         await store.abort(id);
-        sendJson(req, res, 200, { transferId: id, state: "aborted" satisfies TransferState });
+        await sendJson(req, res, 200, { transferId: id, state: "aborted" satisfies TransferState });
         return;
       }
       throw new ProtocolError("E_METHOD_NOT_ALLOWED", "Use GET or DELETE", 405);
@@ -231,7 +302,7 @@ export function createCompanion(cfg: CompanionConfig, log: Logger): Companion {
 
   function makeHttpServer(): http.Server {
     const server = http.createServer({ maxHeaderSize: 16 * 1024 }, (req, res) => {
-      route(req, res).catch((err) => sendError(req, res, err));
+      route(req, res).catch((err) => sendError(req, res, err)).catch(() => res.destroy());
     });
     server.headersTimeout = 10_000;
     server.keepAliveTimeout = 5_000;
@@ -278,7 +349,7 @@ export function createCompanion(cfg: CompanionConfig, log: Logger): Companion {
       clearTimeout(timer);
       panels.delete(ws);
     });
-    ws.on("error", () => ws.terminate());
+    ws.on("error", () => terminateAfterGrace(ws, cfg.wsErrorGraceMs));
 
     // Messages from one connection are processed strictly in order. Handling them concurrently let a
     // "built" report race ahead of the preceding "building" write and be rejected as an illegal transition.

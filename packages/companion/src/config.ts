@@ -14,6 +14,14 @@ export interface CompanionConfig {
   companionVersion: string;
   pairing: { ttlMs: number; maxUses: number; maxFailures: number; failureWindowMs: number; lockMs: number };
   wsAuthTimeoutMs: number;
+  /**
+   * When a request is rejected before its body was read, the body is read and discarded (up to these limits)
+   * before the error is sent, so the connection is never reset under a client that is still sending. Past a
+   * limit the error is sent immediately and the connection is closed (a reset is then possible).
+   */
+  earlyRejectDrain: { maxBytes: number; maxMs: number };
+  /** After a WebSocket 'error', how long to let the close handshake finish before terminating the socket. */
+  wsErrorGraceMs: number;
 }
 
 export function defaultDataDir(platform: string = process.platform, env: NodeJS.ProcessEnv = process.env): string {
@@ -35,6 +43,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     companionVersion: "0.1.0",
     pairing: { ttlMs: 10 * 60 * 1000, maxUses: 4, maxFailures: 5, failureWindowMs: 60 * 1000, lockMs: 60 * 1000 },
     wsAuthTimeoutMs: 5000,
+    earlyRejectDrain: { maxBytes: 64 * 1024 * 1024, maxMs: 10_000 },
+    wsErrorGraceMs: 2000,
     ...overrides,
   };
 }
