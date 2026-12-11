@@ -26,7 +26,7 @@ npm run check
 npm run build:debug
 ```
 
-`npm run check` = typecheck + all tests (118 expected) + build. The tests passed on Linux; **running them on Windows is itself a check** of path handling, file locking and atomic renames. Record any failing test name and message.
+`npm run check` = typecheck + all tests (119 expected) + build. The tests passed on Linux; **running them on Windows is itself a check** of path handling, file locking and atomic renames. Record any failing test name and message.
 
 *Resolves:* Windows behaviour of atomic rename, temp paths, and the companion's file handling.
 

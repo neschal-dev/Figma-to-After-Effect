@@ -1,6 +1,6 @@
 # Transfer protocol v1
 
-Status: implemented in `packages/transfer-protocol` and `packages/companion`; exercised by the 118-test suite (including a plugin-to-companion-to-builder end-to-end test) on Linux. **Not yet run on Windows.**
+Status: implemented in `packages/transfer-protocol` and `packages/companion`; exercised by the 119-test suite (including a plugin-to-companion-to-builder end-to-end test) on Linux. **Not yet run on Windows.**
 
 ## 1. Purpose and guarantees
 
@@ -105,7 +105,7 @@ WebSocket `ws://localhost:{port}/v1/panel` (panel only): first message must be `
 
 ## 9. Limits (defaults, configurable; limits are not performance claims)
 
-Early-rejection drain 64 MiB / 10 s; control body 1 MiB; file 256 MiB; transfer 512 MiB; 2000 files; 2 concurrent receiving transfers; WebSocket message 64 KiB; staging TTL 1 h; 20 finished transfers retained.
+Early-rejection drain 64 MiB / 10 s, then 2 s linger; control body 1 MiB; file 256 MiB; transfer 512 MiB; 2000 files; 2 concurrent receiving transfers; WebSocket message 64 KiB; staging TTL 1 h; 20 finished transfers retained.
 
 ## 10. Path safety
 

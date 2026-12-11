@@ -94,6 +94,39 @@ test("the lingering-close is bounded: a client that never stops sending is answe
   }
 });
 
+test("past the drain limit, the connection lingers after the response instead of being reset at once", async () => {
+  const h = await startHarness({ earlyRejectDrain: { maxBytes: 64 * 1024, maxMs: 5000 }, earlyRejectLingerMs: 2000 });
+  try {
+    const token = await pair(h, "plugin");
+    const socket = net.connect(h.port, "127.0.0.1");
+    const errors: string[] = [];
+    let data = "";
+    let ended = false;
+    socket.on("error", (e) => errors.push((e as NodeJS.ErrnoException).code ?? e.message));
+    socket.on("data", (d) => (data += d.toString("latin1")));
+    socket.on("end", () => (ended = true));
+    await new Promise<void>((r) => socket.on("connect", () => r()));
+    socket.write(`POST /v1/transfers HTTP/1.1\r\nHost: localhost:${h.port}\r\nAuthorization: Bearer ${token}\r\nContent-Type: application/json\r\nContent-Length: ${64 * MiB}\r\n\r\n`);
+    socket.write(Buffer.alloc(256 * 1024, 0x61));
+    const deadline = Date.now() + 3000;
+    while (!data.includes("E_TOO_LARGE") && Date.now() < deadline) await sleep(10);
+    assert.match(data, /^HTTP\/1\.1 413/);
+    // The client has not finished sending: the server must keep reading for a while, so the response can be read.
+    for (let i = 0; i < 10; i++) {
+      socket.write(Buffer.alloc(16 * 1024, 0x61));
+      await sleep(20);
+    }
+    assert.equal(ended, false, "the server closed the connection right after answering");
+    assert.deepEqual(errors, []);
+    const closeBy = Date.now() + 4000;
+    while (!ended && !socket.destroyed && Date.now() < closeBy) await sleep(20);
+    assert.equal(ended || socket.destroyed, true, "the linger period is bounded");
+    socket.destroy();
+  } finally {
+    await h.stop();
+  }
+});
+
 test("early rejection of a small body keeps working normally (response, then connection reusable)", async () => {
   const h = await startHarness();
   try {

@@ -90,17 +90,39 @@ export function createCompanion(cfg: CompanionConfig, log: Logger): Companion {
     return req.headers["transfer-encoding"] !== undefined || Number(req.headers["content-length"] ?? 0) > 0;
   }
 
+  /**
+   * For a response that has already been written but not ended: keep discarding the request body until it
+   * finishes or the linger time passes, then end the response, which closes the socket.
+   */
+  function lingerThenEnd(req: IncomingMessage, res: ServerResponse): void {
+    const finish = (): void => {
+      clearTimeout(timer);
+      req.off("end", finish);
+      req.off("close", finish);
+      if (!res.writableEnded && !res.destroyed) res.end();
+    };
+    const timer = setTimeout(finish, cfg.earlyRejectLingerMs);
+    req.once("end", finish);
+    req.once("close", finish);
+    req.resume();
+  }
+
   async function sendJson(req: IncomingMessage, res: ServerResponse, status: number, body: unknown): Promise<void> {
     securityHeaders(res);
     const text = JSON.stringify(body);
     const drained = hasUnreadBody(req) ? await discardBody(req) : true;
     if (res.headersSent || res.writableEnded || res.destroyed) return;
-    // If the client is still sending past our drain limits, answer now and close; the connection cannot be reused.
+    // If the client is still sending past our drain limits, answer now and close later; the connection cannot be reused.
     if (!drained) res.setHeader("Connection", "close");
     res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Content-Length": Buffer.byteLength(text) });
-    res.end(text, () => {
-      if (!drained) req.destroy();
-    });
+    if (drained) {
+      res.end(text);
+      return;
+    }
+    // Content-Length is set, so the client has the complete response now, while the socket is still open. Ending
+    // the response at once would reset the connection, and a Windows client would lose what it had not yet read.
+    res.write(text);
+    lingerThenEnd(req, res);
   }
 
   async function sendError(req: IncomingMessage, res: ServerResponse, err: unknown): Promise<void> {

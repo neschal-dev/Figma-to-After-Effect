@@ -17,9 +17,14 @@ export interface CompanionConfig {
   /**
    * When a request is rejected before its body was read, the body is read and discarded (up to these limits)
    * before the error is sent, so the connection is never reset under a client that is still sending. Past a
-   * limit the error is sent immediately and the connection is closed (a reset is then possible).
+   * limit the error is sent immediately and the connection is closed after earlyRejectLingerMs.
    */
   earlyRejectDrain: { maxBytes: number; maxMs: number };
+  /**
+   * Past a drain limit, how long to keep reading after the error was sent and before closing. Closing at once
+   * resets the connection, and a Windows client then loses the response it had not read yet.
+   */
+  earlyRejectLingerMs: number;
   /** After a WebSocket 'error', how long to let the close handshake finish before terminating the socket. */
   wsErrorGraceMs: number;
 }
@@ -44,6 +49,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Part
     pairing: { ttlMs: 10 * 60 * 1000, maxUses: 4, maxFailures: 5, failureWindowMs: 60 * 1000, lockMs: 60 * 1000 },
     wsAuthTimeoutMs: 5000,
     earlyRejectDrain: { maxBytes: 64 * 1024 * 1024, maxMs: 10_000 },
+    earlyRejectLingerMs: 2000,
     wsErrorGraceMs: 2000,
     ...overrides,
   };
